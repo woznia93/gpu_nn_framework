@@ -45,6 +45,7 @@ bench/     bench.cpp  compare_pytorch.py     -> ./build/nn_bench
   spelling each compiler actually supports — MSVC's default `/openmp` is
   OpenMP 2.0 and rejects `#pragma omp simd`, so it gets `loop(ivdep)` instead.
   No `-openmp:experimental` needed.
+
 - OpenMP (optional — auto-detected; single-threaded without it)
 - CUDA Toolkit 11+ (optional)
 
@@ -55,7 +56,7 @@ Two rules that cause most build problems:
 1. **Always build Release.** A Debug build measures ~100x slower and the
    benchmark numbers are meaningless. CMake warns if you configure otherwise.
 2. **Never mix toolchains.** MSVC and MinGW are complete, mutually
-   incompatible toolchains. On Windows, CUDA builds *must* be MSVC end to
+   incompatible toolchains. On Windows, CUDA builds _must_ be MSVC end to
    end, because nvcc only supports `cl.exe` as its host compiler. Use a
    separate build directory for each toolchain.
 
@@ -69,7 +70,7 @@ directory (CMake caches flags).
 ```bash
 cmake -B build -DUSE_CUDA=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-./build/nn_framework       # test suite  (expect: all passed)
+./build/nn_framework  or ./build/release/nn_framework.exe     # test suite  (expect: all passed)
 ./build/nn_bench           # benchmarks  (expect: AVX2+FMA)
 ```
 
@@ -185,20 +186,20 @@ both devices and comparing, using the CPU path as the reference — it is the
 one verified by finite-difference gradient checks. Matmul shapes deliberately
 include non-multiples of the 16-wide tile and degenerate dimensions, since
 tiled GEMMs fail at boundary guards rather than in the interior. The suite
-also asserts that *unimplemented* CUDA paths throw rather than silently
+also asserts that _unimplemented_ CUDA paths throw rather than silently
 returning wrong answers.
 
 ### Troubleshooting
 
-| Symptom | Cause |
-|---|---|
-| `nvcc fatal : Cannot find compiler 'cl.exe'` | MSVC not loaded — do step 1 |
-| `ld.exe: cannot find /nologo` | MinGW linker with MSVC compiler — add `-DCMAKE_LINKER=link` |
-| `The CXX compiler identification is GNU` on a CUDA build | stale cache — delete the build dir |
-| `scalar fallback` in the bench header | AVX2 flags missing — clean reconfigure |
-| `ninja: error: loading 'build.ninja'` | configure failed, or wrong directory |
-| `CMakeCache.txt directory is different` | build dir was copied/moved — delete it |
-| benchmarks ~100x slow | Debug build; with the VS generator add `--config Release` |
+| Symptom                                                  | Cause                                                       |
+| -------------------------------------------------------- | ----------------------------------------------------------- |
+| `nvcc fatal : Cannot find compiler 'cl.exe'`             | MSVC not loaded — do step 1                                 |
+| `ld.exe: cannot find /nologo`                            | MinGW linker with MSVC compiler — add `-DCMAKE_LINKER=link` |
+| `The CXX compiler identification is GNU` on a CUDA build | stale cache — delete the build dir                          |
+| `scalar fallback` in the bench header                    | AVX2 flags missing — clean reconfigure                      |
+| `ninja: error: loading 'build.ninja'`                    | configure failed, or wrong directory                        |
+| `CMakeCache.txt directory is different`                  | build dir was copied/moved — delete it                      |
+| benchmarks ~100x slow                                    | Debug build; with the VS generator add `--config Release`   |
 
 ## Usage
 
@@ -244,18 +245,18 @@ The v1 autograd could not train anything. The root causes:
    stored a grad-less copy of the logits, ReLU a grad-less copy of the linear
    output, and so on — backprop stopped one node below the loss and parameters
    never received gradients. Fixed by the handle/`TensorImpl` redesign: every
-   consumer holds the *same* graph node, and `GradFn::inputs` owns real handles.
+   consumer holds the _same_ graph node, and `GradFn::inputs` owns real handles.
 2. **Use-after-free in `LinearBackward`.** It held a fake non-owning
    `shared_ptr` to a stack local inside `Sequential::forward`, which was
    destroyed before `backward()` ran.
 3. **Double gradient propagation.** The engine iterated a topological list
-   *and* each backward recursively invoked its inputs' backwards, so gradients
+   _and_ each backward recursively invoked its inputs' backwards, so gradients
    below the root were counted multiple times (up to 2^depth on diamond
    graphs). The engine now does a single topological pass; each node fires
    exactly once with its fully accumulated gradient.
 4. **`Tensor::sum(dim)` had undefined behaviour** — `for (int i = dim + i; …)`
    reads `i` in its own initializer (should be `dim + 1`).
-5. **`MatMulBackward` computed wrong numbers.** It fed a *strided* transpose
+5. **`MatMulBackward` computed wrong numbers.** It fed a _strided_ transpose
    view into a matmul that reads raw pointers assuming contiguous memory.
    `transpose()` now materializes a contiguous copy.
 6. **`sigmoid()` on CUDA launched the ReLU kernel.**
@@ -287,18 +288,18 @@ without materializing transposes.
 Single core, this container (Xeon @ 2.8 GHz, AVX2+FMA, theoretical peak
 ~90 GFLOP/s):
 
-| matmul size | before | after |
-|---|---|---|
-| 128 | 20.9 | ~65 GFLOP/s |
-| 256 | 19.5 | ~77 |
-| 512 | 18.7 | ~76 |
-| 1024 | 14.3 | ~62–77 |
+| matmul size | before | after       |
+| ----------- | ------ | ----------- |
+| 128         | 20.9   | ~65 GFLOP/s |
+| 256         | 19.5   | ~77         |
+| 512         | 18.7   | ~76         |
+| 1024        | 14.3   | ~62–77      |
 
-| workload | before | after |
-|---|---|---|
-| Linear fwd (64x784 -> 256) | 1.43 ms | 0.39 ms |
+| workload                     | before  | after                   |
+| ---------------------------- | ------- | ----------------------- |
+| Linear fwd (64x784 -> 256)   | 1.43 ms | 0.39 ms                 |
 | MLP training step (batch 64) | 2.70 ms | 0.98 ms (≈1000 steps/s) |
-| elementwise add (10M) | 26.6 ms | 23.0 ms |
+| elementwise add (10M)        | 26.6 ms | 23.0 ms                 |
 
 That is ~70–85% of this core's FMA peak on large GEMMs. The techniques:
 
@@ -325,11 +326,11 @@ is applied in every build type (not just Release) and is probed with
 
 Same machine, same code, three configurations:
 
-| config | matmul 1024 |
-|---|---|
-| Debug, no OpenMP | 0.68 GFLOP/s |
-| Release, naive kernel | 14.3 |
-| Release, blocked+SIMD | ~70 |
+| config                | matmul 1024  |
+| --------------------- | ------------ |
+| Debug, no OpenMP      | 0.68 GFLOP/s |
+| Release, naive kernel | 14.3         |
+| Release, blocked+SIMD | ~70          |
 
 A Debug build is ~100x off; CMake now emits a warning when you configure one.
 Always benchmark with:
@@ -361,19 +362,19 @@ MLP training step, elementwise add). Honest expectations:
 
 ## Operation coverage
 
-| Op | CPU | CUDA | Backward |
-|---|---|---|---|
-| `+ − × ÷` (tensor, broadcast) | ✅ | — | ✅ |
-| `+ − × ÷` (scalar) | ✅ | — | ✅ |
-| `matmul` | ✅ (OpenMP) | ✅ (tiled) | ✅ |
-| `relu / sigmoid / tanh` | ✅ | ✅ | ✅ |
-| `softmax / log_softmax` | ✅ | — | ✅ |
-| `exp / log / pow / sqrt` | ✅ | — | ✅ |
-| `sum / mean` (full or dim) | ✅ | — | ✅ |
-| `reshape / transpose / squeeze / unsqueeze` | ✅ | reshape only | ✅ |
-| losses (MSE / CE / BCE / NLL) | ✅ | — | ✅ |
-| `Linear` fused fwd/bwd | ✅ (OpenMP+SIMD) | — | ✅ |
-| in-place `add_ / mul_ / fill_ / zero_` | ✅ | ✅ | n/a |
+| Op                                          | CPU              | CUDA         | Backward |
+| ------------------------------------------- | ---------------- | ------------ | -------- |
+| `+ − × ÷` (tensor, broadcast)               | ✅               | —            | ✅       |
+| `+ − × ÷` (scalar)                          | ✅               | —            | ✅       |
+| `matmul`                                    | ✅ (OpenMP)      | ✅ (tiled)   | ✅       |
+| `relu / sigmoid / tanh`                     | ✅               | ✅           | ✅       |
+| `softmax / log_softmax`                     | ✅               | —            | ✅       |
+| `exp / log / pow / sqrt`                    | ✅               | —            | ✅       |
+| `sum / mean` (full or dim)                  | ✅               | —            | ✅       |
+| `reshape / transpose / squeeze / unsqueeze` | ✅               | reshape only | ✅       |
+| losses (MSE / CE / BCE / NLL)               | ✅               | —            | ✅       |
+| `Linear` fused fwd/bwd                      | ✅ (OpenMP+SIMD) | —            | ✅       |
+| in-place `add_ / mul_ / fill_ / zero_`      | ✅               | ✅           | n/a      |
 
 End-to-end GPU training is **not** possible yet (losses/reductions are
 CPU-only); the CUDA kernels accelerate the ops marked above. The CUDA path
